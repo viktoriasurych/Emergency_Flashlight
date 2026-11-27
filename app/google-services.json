@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "741313174431",
+    "project_id": "emergency-flashlight-6829d",
+    "storage_bucket": "emergency-flashlight-6829d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:741313174431:android:7db622cf918db6582cbbaa",
+        "android_client_info": {
+          "package_name": "com.example.emergency_flashlight"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC8K3KUfpaMtjiK7LEktMLU7x8WUrvl5C0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
