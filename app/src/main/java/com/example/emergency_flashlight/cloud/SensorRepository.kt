@@ -4,69 +4,138 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
-import com.google.firebase.database.FirebaseDatabase
-import kotlinx.coroutines.tasks.await
 
-//роботу з мережею і Firebase
+import com.example.emergency_flashlight.data.pending.PendingCloudRepository
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
+
+
+// Робота з мережею і Firebase.
 class SensorRepository(
-    private val context: Context
+    context: Context,
+    private val pendingRepository: PendingCloudRepository
 ) {
+
+    private val connectivityManager =
+        context.applicationContext.getSystemService(
+            Context.CONNECTIVITY_SERVICE
+        ) as ConnectivityManager
+
+    // Захист від одночасної синхронізації.
+    private val syncMutex = Mutex()
+
+    val pendingCount = pendingRepository.pendingCount
+
+
     // Перевіряємо, чи має пристрій доступ до інтернету.
     fun hasInternet(): Boolean {
 
-        // Отримуємо системний сервіс, який відповідає за стан мережі.
-        val connectivityManager =
-            context.getSystemService(
-                Context.CONNECTIVITY_SERVICE
-            ) as ConnectivityManager
-
-        // Отримуємо активне мережеве з'єднання.
         val network =
             connectivityManager.activeNetwork
                 ?: return false
 
-        // Отримуємо характеристики активної мережі.
         val capabilities =
             connectivityManager.getNetworkCapabilities(network)
                 ?: return false
 
-        // Перевіряємо, чи мережа має можливість доступу до інтернету.
         return capabilities.hasCapability(
             NetworkCapabilities.NET_CAPABILITY_INTERNET
+        ) && capabilities.hasCapability(
+            NetworkCapabilities.NET_CAPABILITY_VALIDATED
         )
     }
 
 
-    // Відправляємо об'єкт SensorPayload у Firebase Realtime Database.
+    // Спочатку зберігаємо дані локально.
+    suspend fun enqueue(payload: SensorPayload) {
+        pendingRepository.savePending(payload)
+    }
+
+
+    // Відправляємо об'єкт SensorPayload у Firebase.
     suspend fun sendSensorData(
         payload: SensorPayload
     ): Boolean {
 
         return try {
-            val database =
+
+            val success = withTimeoutOrNull(8000L) {
+
                 FirebaseProvider.database
+                    .child("sensorData")
 
-            database
-                .child("sensorData")
-                .push() // Створюємо новий запис з унікальним ключем,
-                .setValue(payload)// Записуємо в Firebase весь об'єкт SensorPayload.
-                .await()
+                    // Стабільний ключ захищає від дублювання.
+                    .child(payload.syncKey)
 
-            Log.d(
-                "CLOUD_SYNC",
-                "Firebase saved: $payload"
-            )
+                    .setValue(payload)
+                    .await()
 
-            true
+                true
+
+            } ?: false
+
+            if (success) {
+                Log.d(
+                    "CLOUD_SYNC",
+                    "Firebase saved: $payload"
+                )
+            }
+
+            success
+
+        } catch (e: CancellationException) {
+
+            throw e
 
         } catch (e: Exception) {
 
             Log.e(
                 "CLOUD_SYNC",
-                "Firebase error: ${e.message}"
+                "Firebase error: ${e.message}",
+                e
             )
 
             false
         }
     }
+
+
+    // ЛР7: синхронізація накопичених записів.
+    suspend fun syncPendingRecords(): Boolean =
+        syncMutex.withLock {
+
+            if (!hasInternet()) {
+                return@withLock false
+            }
+
+            val records =
+                pendingRepository.getAllPending()
+
+            for (record in records) {
+
+                if (!hasInternet()) {
+                    return@withLock false
+                }
+
+                val success =
+                    sendSensorData(record.toPayload())
+
+                if (!success) {
+                    return@withLock false
+                }
+
+                // Видаляємо тільки успішно відправлений запис.
+                pendingRepository.deletePending(record.id)
+            }
+
+            true
+        }
+
+
+    suspend fun getPendingCount(): Int =
+        pendingRepository.getPendingCount()
 }
